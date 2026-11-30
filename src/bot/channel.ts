@@ -76,7 +76,10 @@ import {
 } from './cot';
 
 const DEBOUNCE_MS = 600;
-const STREAM_TERMINAL_GRACE_MS = 3000;
+const STREAM_TERMINAL_GRACE_MS = 15_000;
+/** Feishu auto-finalizes streaming cards 10 min after creation and silently drops
+ *  subsequent updates. Post a standalone fallback reply if a run crosses 9.5 min (#289). */
+const FEISHU_STREAM_CARD_LIFETIME_MS = 9.5 * 60_000;
 const REACTION_CLEANUP_GRACE_MS = 1000;
 
 const BRIDGE_AGENT_INSTRUCTIONS = [
@@ -1674,6 +1677,7 @@ async function awaitRenderAwareStream(input: {
   producerStarted: () => boolean;
   fallback: (state: RunState) => Promise<void>;
 }): Promise<void> {
+  const startedAt = Date.now();
   const streamResult = input.progress.settled.then(
     () => ({ kind: 'stream' as const, ok: true as const }),
     (err) => ({ kind: 'stream' as const, ok: false as const, err }),
@@ -1697,6 +1701,11 @@ async function awaitRenderAwareStream(input: {
   if (first.kind === 'stream') {
     const rendered = await renderResult;
     if (!rendered.ok) throw rendered.err;
+    const elapsedMs = Date.now() - startedAt;
+    if (input.progress.opened() && elapsedMs >= FEISHU_STREAM_CARD_LIFETIME_MS) {
+      log.warn('stream', 'card-lifetime-exceeded', { mode: input.mode, elapsedMs });
+      await runFallbackReply(input.mode, rendered.state, input.fallback);
+    }
     return;
   }
 
@@ -1727,6 +1736,8 @@ async function awaitRenderAwareStream(input: {
       void streamResult.then((result) => {
         if (!result.ok) {
           log.fail('stream', result.err, { mode: input.mode, step: 'stream-terminal-late' });
+        } else {
+          log.info('stream', 'stream-terminal-late-ok', { mode: input.mode });
         }
       });
       return;
@@ -1746,6 +1757,13 @@ async function awaitRenderAwareStream(input: {
     // content and the error is the caller's to handle.
     if (input.producerStarted()) throw terminal.err;
     log.fail('stream', terminal.err, { mode: input.mode, step: 'stream' });
+    await runFallbackReply(input.mode, first.state, input.fallback);
+    return;
+  }
+
+  const elapsedMs = Date.now() - startedAt;
+  if (input.progress.opened() && elapsedMs >= FEISHU_STREAM_CARD_LIFETIME_MS) {
+    log.warn('stream', 'card-lifetime-exceeded', { mode: input.mode, elapsedMs });
     await runFallbackReply(input.mode, first.state, input.fallback);
   }
 }

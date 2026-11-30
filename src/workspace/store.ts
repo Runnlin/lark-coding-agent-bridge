@@ -32,7 +32,15 @@ export class WorkspaceStore {
   }
 
   cwdFor(chatId: string): string | undefined {
-    return this.data.chats[chatId]?.cwd;
+    const exact = this.data.chats[chatId]?.cwd;
+    if (exact !== undefined) return exact;
+    // Topic/thread scopes use `<chatId>:<threadId>`; fall back to the parent
+    // group's workspace binding so topics inherit the group project directory (#306).
+    const sep = chatId.lastIndexOf(':');
+    if (sep > 0) {
+      return this.data.chats[chatId.slice(0, sep)]?.cwd;
+    }
+    return undefined;
   }
 
   setCwd(chatId: string, cwd: string): void {

@@ -80,9 +80,13 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-/** Read the registry without pruning or rewriting it. */
+/**
+ * Read live registry entries without rewriting the registry file on disk.
+ * Dead PIDs are filtered out in memory so read-only views (`ps`, `/ps`,
+ * `status`, `profile list`) never report crashed processes as running (#290).
+ */
 export function readAndPrune(path: string = paths.processesFile): ProcessEntry[] {
-  return readRaw(path).entries;
+  return readRaw(path).entries.filter((entry) => isAlive(entry.pid));
 }
 
 async function writeAtomic(entries: ProcessEntry[], path: string): Promise<void> {
